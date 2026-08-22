@@ -1,0 +1,1270 @@
+// ============================================================================
+//  UfuqAudit — PostgreSQL schema (Prisma)
+//  SEO + Technical SEO + AEO + GEO + Performance + Security audit platform
+// ============================================================================
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["relationJoins", "postgresqlExtensions"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL") // migrations bypass the connection pooler
+}
+
+// ============================================================================
+//  ENUMS
+// ============================================================================
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum PlanTier {
+  FREE
+  STARTER
+  PRO
+  AGENCY
+  ENTERPRISE
+}
+
+enum BillingProvider {
+  STRIPE
+  PADDLE
+  MANUAL
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+  PAUSED
+}
+
+enum AuditStatus {
+  QUEUED
+  CRAWLING
+  ANALYZING
+  SCORING
+  ENRICHING // AI fixes, PSI + GSC enrichment
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+enum AuditTrigger {
+  MANUAL
+  SCHEDULED
+  WIDGET
+  API
+  WEBHOOK
+}
+
+enum AuditDepthProfile {
+  QUICK // single URL, no JS render — powers the free lead-gen widget
+  STANDARD
+  DEEP
+}
+
+enum CrawlJobStatus {
+  QUEUED
+  RUNNING
+  PAUSED
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+enum CrawlUrlStatus {
+  PENDING
+  IN_PROGRESS
+  FETCHED
+  SKIPPED
+  BLOCKED_BY_ROBOTS
+  ERROR
+}
+
+enum DiscoverySource {
+  SEED
+  SITEMAP
+  INTERNAL_LINK
+  REDIRECT
+  CANONICAL
+  MANUAL
+}
+
+enum RenderMode {
+  STATIC // axios + cheerio
+  JS_RENDERED // playwright
+}
+
+/// Engine that owns the check. Deliberately finer-grained than ScoreCategory:
+/// INTERNAL_LINKS and SCHEMA are separate engines but roll up into the
+/// TECHNICAL_SEO / CONTENT_SEO score buckets.
+enum IssueCategory {
+  TECHNICAL_SEO
+  CONTENT_SEO
+  INTERNAL_LINKS
+  SCHEMA
+  AEO
+  GEO
+  PERFORMANCE
+  SECURITY
+}
+
+/// The six weighted buckets that compose the 0–100 Ufuq Score.
+enum ScoreCategory {
+  TECHNICAL_SEO // 25%
+  CONTENT_SEO // 20%
+  PERFORMANCE // 15%
+  AEO // 15%
+  GEO // 15%
+  SECURITY // 10%
+}
+
+enum IssueSeverity {
+  CRITICAL // red
+  ERROR // orange
+  WARNING // yellow
+  OPPORTUNITY // blue
+}
+
+enum IssueStatus {
+  OPEN
+  FIXED
+  IGNORED
+  WONT_FIX
+  REGRESSED
+}
+
+enum CheckScope {
+  SITE // evaluated once per audit (robots.txt, SSL, sitemap)
+  PAGE // evaluated per crawled URL
+}
+
+enum EffortLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum AiFixStatus {
+  NOT_REQUESTED
+  QUEUED
+  GENERATING
+  READY
+  FAILED
+}
+
+enum DeviceStrategy {
+  MOBILE
+  DESKTOP
+}
+
+enum MetricSource {
+  LAB_PSI // Lighthouse lab data via PageSpeed Insights
+  FIELD_CRUX // Chrome UX Report field data
+  LAB_LOCAL // self-hosted Lighthouse / Playwright trace
+}
+
+enum IntegrationStatus {
+  CONNECTED
+  EXPIRED
+  REVOKED
+  ERROR
+}
+
+enum ScheduleFrequency {
+  DAILY
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+  QUARTERLY
+}
+
+enum ReportFormat {
+  PDF
+  HTML
+  CSV
+  JSON
+}
+
+enum ReportStatus {
+  QUEUED
+  GENERATING
+  READY
+  FAILED
+}
+
+// ============================================================================
+//  IDENTITY & TENANCY
+// ============================================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  name          String?
+  image         String?
+  passwordHash  String?
+  locale        String    @default("en")
+  timezone      String    @default("UTC")
+  lastLoginAt   DateTime?
+  isSuperAdmin  Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  accounts         Account[]
+  sessions         Session[]
+  memberships      OrganizationMember[]
+  createdProjects  Project[]            @relation("ProjectCreator")
+  createdApiKeys   ApiKey[]
+  gscIntegrations  GscIntegration[]     @relation("GscConnectedBy")
+  generatedReports WhiteLabelReport[]   @relation("ReportGeneratedBy")
+  convertedLeads   LeadCapture[]        @relation("LeadConvertedUser")
+
+  @@index([deletedAt])
+  @@map("users")
+}
+
+/// Auth.js / NextAuth OAuth account linkage.
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model Organization {
+  id       String  @id @default(cuid())
+  name     String
+  slug     String  @unique
+  imageUrl String?
+
+  // White-label defaults inherited by every generated report
+  brandLogoUrl     String?
+  brandPrimary     String? @default("#0F172A")
+  brandAccent      String? @default("#2563EB")
+  brandCompanyName String?
+  brandContact     String?
+
+  billingEmail String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  members         OrganizationMember[]
+  subscription    Subscription?
+  projects        Project[]
+  apiKeys         ApiKey[]
+  gscIntegrations GscIntegration[]
+  reports         WhiteLabelReport[]
+  usageRecords    UsageRecord[]
+
+  @@index([deletedAt])
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String    @id @default(cuid())
+  organizationId String
+  userId         String
+  role           OrgRole   @default(MEMBER)
+  invitedEmail   String?
+  invitedAt      DateTime?
+  acceptedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("organization_members")
+}
+
+// ============================================================================
+//  BILLING
+// ============================================================================
+
+model Plan {
+  id        String   @id @default(cuid())
+  key       String   @unique // free | starter | pro | agency
+  name      String
+  tier      PlanTier
+  isPublic  Boolean  @default(true)
+  sortOrder Int      @default(0)
+
+  priceMonthlyCents Int    @default(0)
+  priceYearlyCents  Int    @default(0)
+  currency          String @default("USD")
+
+  stripePriceIdMonthly String?
+  stripePriceIdYearly  String?
+  paddlePriceIdMonthly String?
+  paddlePriceIdYearly  String?
+
+  // Quotas
+  maxProjects          Int @default(1)
+  maxPagesPerAudit     Int @default(25)
+  maxAuditsPerMonth    Int @default(3)
+  maxScheduledAudits   Int @default(0)
+  maxTeamMembers       Int @default(1)
+  aiFixesPerMonth      Int @default(10)
+  historyRetentionDays Int @default(30)
+  crawlConcurrency     Int @default(2)
+
+  // Feature flags
+  jsRenderingEnabled Boolean  @default(false)
+  whiteLabelEnabled  Boolean  @default(false)
+  apiAccessEnabled   Boolean  @default(false)
+  gscEnabled         Boolean  @default(false)
+  scheduledEnabled   Boolean  @default(false)
+  features           String[] @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+model Subscription {
+  id             String             @id @default(cuid())
+  organizationId String             @unique
+  planId         String
+  provider       BillingProvider    @default(STRIPE)
+  status         SubscriptionStatus @default(TRIALING)
+
+  externalCustomerId     String?
+  externalSubscriptionId String? @unique
+
+  seats              Int       @default(1)
+  currentPeriodStart DateTime?
+  currentPeriodEnd   DateTime?
+  cancelAtPeriodEnd  Boolean   @default(false)
+  canceledAt         DateTime?
+  trialEndsAt        DateTime?
+
+  metadata  Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan         Plan         @relation(fields: [planId], references: [id])
+
+  @@index([planId])
+  @@index([status])
+  @@map("subscriptions")
+}
+
+/// Rolling monthly usage counters, checked before any job is enqueued.
+model UsageRecord {
+  id             String @id @default(cuid())
+  organizationId String
+  period         String // YYYY-MM
+
+  auditsRun        Int @default(0)
+  pagesCrawled     Int @default(0)
+  aiFixesGenerated Int @default(0)
+  reportsGenerated Int @default(0)
+  apiCalls         Int @default(0)
+
+  updatedAt DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, period])
+  @@map("usage_records")
+}
+
+model ApiKey {
+  id              String    @id @default(cuid())
+  organizationId  String
+  name            String
+  keyHash         String    @unique // sha256 of the raw key; raw key is never stored
+  prefix          String // shown in the UI, e.g. ufq_live_a1b2
+  scopes          String[]  @default([])
+  lastUsedAt      DateTime?
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+  createdByUserId String?
+  createdAt       DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@map("api_keys")
+}
+
+// ============================================================================
+//  PROJECTS & DOMAINS
+// ============================================================================
+
+model Project {
+  id              String  @id @default(cuid())
+  organizationId  String
+  name            String
+  slug            String
+  description     String?
+  createdByUserId String?
+
+  /// Default crawl configuration (maxPages, maxDepth, renderJs, include/exclude
+  /// patterns, custom user-agent). Overridable per audit.
+  crawlConfig       Json?
+  targetKeywords    String[] @default([])
+  competitorDomains String[] @default([])
+
+  isArchived Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy       User?            @relation("ProjectCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  domains         Domain[]
+  audits          Audit[]
+  scheduledAudits ScheduledAudit[]
+  gscIntegration  GscIntegration?
+  gscAnalytics    GscAnalytics[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, isArchived])
+  @@map("projects")
+}
+
+model Domain {
+  id        String @id @default(cuid())
+  projectId String
+  hostname  String // example.com (punycode-normalised, lowercase, no trailing dot)
+  protocol  String @default("https")
+
+  isPrimary          Boolean   @default(false)
+  verificationToken  String?   @unique
+  verificationMethod String? // DNS_TXT | META_TAG | HTML_FILE | GSC
+  verifiedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  audits  Audit[]
+
+  @@unique([projectId, hostname])
+  @@index([hostname])
+  @@map("domains")
+}
+
+// ============================================================================
+//  AUDIT (root aggregate)
+// ============================================================================
+
+model Audit {
+  id             String            @id @default(cuid())
+  projectId      String
+  domainId       String
+  status         AuditStatus       @default(QUEUED)
+  trigger        AuditTrigger      @default(MANUAL)
+  depthProfile   AuditDepthProfile @default(STANDARD)
+  startUrl       String
+
+  // ---- Ufuq Score -------------------------------------------------------
+  ufuqScore        Int? // 0–100, null until SCORING completes
+  grade            String? // A+ | A | B | C | D | E | F
+  technicalScore   Float?
+  contentScore     Float?
+  performanceScore Float?
+  aeoScore         Float?
+  geoScore         Float?
+  securityScore    Float?
+
+  /// Full audit trail of the score: effective weights after N/A
+  /// renormalisation, per-check contributions, caps applied.
+  scoreBreakdown Json?
+
+  previousAuditId String? @unique
+  scoreDelta      Int?
+
+  // ---- Rollup counters (denormalised for fast dashboard reads) ----------
+  pagesDiscovered  Int @default(0)
+  pagesCrawled     Int @default(0)
+  pagesIndexable   Int @default(0)
+  criticalCount    Int @default(0)
+  errorCount       Int @default(0)
+  warningCount     Int @default(0)
+  opportunityCount Int @default(0)
+  checksRun        Int @default(0)
+  checksPassed     Int @default(0)
+
+  config          Json? // snapshot of the resolved crawl + engine config
+  engineVersion   String? // semver of the rule engine that produced this audit
+  errorMessage    String?
+  errorStack      String? @db.Text
+  queuedAt        DateTime  @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+  durationMs      Int?
+
+  // Public sharing / lead-gen widget
+  isPublic   Boolean @default(false)
+  shareToken String? @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project        Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  domain         Domain              @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  previousAudit  Audit?              @relation("AuditHistory", fields: [previousAuditId], references: [id], onDelete: SetNull)
+  nextAudit      Audit?              @relation("AuditHistory")
+  crawlJob       CrawlJob?
+  pages          AuditPage[]
+  issues         AuditIssue[]
+  aeoAnalysis    AeoAnalysis?
+  geoAnalysis    GeoAnalysis?
+  performance    PerformanceMetrics[]
+  urlInspections GscUrlInspection[]
+  reports        WhiteLabelReport[]
+  scheduledRuns  ScheduledAudit[]    @relation("ScheduledLastAudit")
+  leadCaptures   LeadCapture[]
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([domainId, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("audits")
+}
+
+// ============================================================================
+//  CRAWLER
+// ============================================================================
+
+model CrawlJob {
+  id      String         @id @default(cuid())
+  auditId String         @unique
+  status  CrawlJobStatus @default(QUEUED)
+
+  queueName  String  @default("crawl")
+  queueJobId String? // BullMQ job id, for cancel/progress lookups
+
+  // ---- Resolved crawl configuration ------------------------------------
+  maxPages       Int      @default(100)
+  maxDepth       Int      @default(5)
+  concurrency    Int      @default(4)
+  crawlDelayMs   Int      @default(200)
+  requestTimeout Int      @default(20000)
+  respectRobots  Boolean  @default(true)
+  renderJs       Boolean  @default(false)
+  followExternal Boolean  @default(false)
+  userAgent      String   @default("UfuqAuditBot/1.0 (+https://ufuqaudit.com/bot)")
+  includePatterns String[] @default([])
+  excludePatterns String[] @default([])
+
+  // ---- robots.txt / sitemap discovery ----------------------------------
+  robotsTxtUrl     String?
+  robotsTxtStatus  Int?
+  robotsTxtContent String? @db.Text
+  sitemapUrls      String[] @default([])
+  sitemapUrlCount  Int      @default(0)
+
+  // ---- Live progress ----------------------------------------------------
+  urlsQueued  Int @default(0)
+  urlsFetched Int @default(0)
+  urlsFailed  Int @default(0)
+  urlsSkipped Int @default(0)
+  bytesFetched BigInt @default(0)
+
+  errorMessage String?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  audit Audit      @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  urls  CrawlUrl[]
+
+  @@index([status])
+  @@map("crawl_jobs")
+}
+
+model CrawlUrl {
+  id         String @id @default(cuid())
+  crawlJobId String
+
+  url           String @db.Text
+  /// sha256(normalizedUrl) — btree-safe uniqueness key, URLs can exceed the
+  /// Postgres index size limit.
+  urlHash       String @db.Char(64)
+  normalizedUrl String @db.Text
+
+  depth             Int             @default(0)
+  discoverySource   DiscoverySource @default(SEED)
+  discoveredFromId  String?
+  /// Denormalised copy of the parent's urlHash. The FK above is the relation;
+  /// this lets the crawler read provenance without a join, and lets a row be
+  /// reconstructed without resolving ids (row ids are derived from the hash,
+  /// so the mapping is one-way).
+  discoveredFromHash String?        @db.Char(64)
+  status            CrawlUrlStatus  @default(PENDING)
+  isAllowedByRobots Boolean         @default(true)
+
+  httpStatus     Int?
+  contentType    String?
+  contentLength  Int?
+  responseTimeMs Int?
+  redirectTarget String?  @db.Text
+  redirectChain  Json? // [{ url, status }]
+  renderMode     RenderMode?
+  attempts       Int      @default(0)
+  errorMessage   String?
+  fetchedAt      DateTime?
+  createdAt      DateTime @default(now())
+
+  crawlJob        CrawlJob   @relation(fields: [crawlJobId], references: [id], onDelete: Cascade)
+  discoveredFrom  CrawlUrl?  @relation("UrlDiscovery", fields: [discoveredFromId], references: [id], onDelete: SetNull)
+  discoveredUrls  CrawlUrl[] @relation("UrlDiscovery")
+  page            AuditPage?
+
+  @@unique([crawlJobId, urlHash])
+  @@index([crawlJobId, status])
+  @@index([crawlJobId, depth])
+  @@map("crawl_urls")
+}
+
+// ============================================================================
+//  PER-PAGE EXTRACTION
+// ============================================================================
+
+model AuditPage {
+  id         String  @id @default(cuid())
+  auditId    String
+  crawlUrlId String? @unique
+
+  url     String @db.Text
+  urlHash String @db.Char(64)
+  path    String @db.Text
+
+  // ---- Response ---------------------------------------------------------
+  httpStatus     Int
+  statusChain    Json? // [301, 301, 200]
+  contentType    String?
+  renderMode     RenderMode @default(STATIC)
+  depth          Int        @default(0)
+  responseTimeMs Int?
+  htmlSizeBytes  Int?
+
+  // ---- Indexability -----------------------------------------------------
+  canonicalUrl       String?  @db.Text
+  isSelfCanonical    Boolean?
+  isIndexable        Boolean  @default(true)
+  indexabilityReason String? // NOINDEX_META | X_ROBOTS | CANONICALISED | BLOCKED_ROBOTS | NON_200
+  metaRobots         String?
+  xRobotsTag         String?
+
+  // ---- Content ----------------------------------------------------------
+  title                 String?
+  titleLength           Int?
+  metaDescription       String?  @db.Text
+  metaDescriptionLength Int?
+  h1s                   String[] @default([])
+  h2s                   String[] @default([])
+  headingOutline        Json? // [{ level, text, order }] — powers hierarchy checks
+  wordCount             Int      @default(0)
+  textToHtmlRatio       Float?
+  readabilityScore      Float? // Flesch Reading Ease
+  langAttr              String?
+  hreflang              Json? // [{ lang, href }]
+  contentHash           String?  @db.Char(64) // duplicate-content detection
+
+  // ---- Social / structured data ----------------------------------------
+  ogTags      Json?
+  twitterTags Json?
+  schemaTypes String[] @default([])
+  schemaJson  Json? // raw JSON-LD blocks
+  schemaValid Boolean?
+  schemaErrors Json?
+
+  // ---- Media & links ----------------------------------------------------
+  imagesTotal       Int @default(0)
+  imagesMissingAlt  Int @default(0)
+  imagesOversized   Int @default(0)
+  internalLinksOut  Int @default(0)
+  externalLinksOut  Int @default(0)
+  internalLinksIn   Int @default(0)
+  brokenLinksOut    Int @default(0)
+  nofollowLinksOut  Int @default(0)
+  isOrphan          Boolean @default(false)
+
+  // ---- AEO / GEO page-level signals -------------------------------------
+  questionHeadings   Int      @default(0)
+  hasFaqSection      Boolean  @default(false)
+  hasFaqSchema       Boolean  @default(false)
+  definitionBlocks   Int      @default(0)
+  listBlocks         Int      @default(0)
+  tableBlocks        Int      @default(0)
+  answerReadyBlocks  Json? // extracted 40–60 word direct answers
+  citationPassages   Int      @default(0)
+  statisticsCount    Int      @default(0)
+  hasAuthorByline    Boolean  @default(false)
+  publishedAt        DateTime?
+  modifiedAt         DateTime?
+
+  // ---- Per-page scores --------------------------------------------------
+  pageScore Float?
+  aeoScore  Float?
+  geoScore  Float?
+
+  // ---- Artefacts (S3 keys) ---------------------------------------------
+  htmlSnapshotKey String?
+  screenshotKey   String?
+
+  createdAt DateTime @default(now())
+
+  audit          Audit                @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  crawlUrl       CrawlUrl?            @relation(fields: [crawlUrlId], references: [id], onDelete: SetNull)
+  issueLinks     AuditIssuePage[]
+  performance    PerformanceMetrics[]
+  urlInspections GscUrlInspection[]
+
+  @@unique([auditId, urlHash])
+  @@index([auditId, httpStatus])
+  @@index([auditId, isIndexable])
+  @@index([auditId, depth])
+  @@index([auditId, contentHash])
+  @@map("audit_pages")
+}
+
+// ============================================================================
+//  ISSUE CATALOG & FINDINGS
+// ============================================================================
+
+/// Master catalog of every check the engine can run. Seeded, versioned, and
+/// referenced by every AuditIssue so copy/severity/weight can evolve without
+/// rewriting historical audits.
+model IssueType {
+  id        String @id @default(cuid())
+  key       String @unique // e.g. tech.canonical.missing
+  name      String
+  shortName String?
+
+  category      IssueCategory
+  scoreCategory ScoreCategory
+  engine        String // technical | content | links | schema | aeo | geo | security
+  scope         CheckScope    @default(PAGE)
+
+  defaultSeverity IssueSeverity
+  /// Relative weight of this check inside its score category (1–10).
+  weight          Float         @default(1)
+  effort          EffortLevel   @default(MEDIUM)
+
+  description   String  @db.Text
+  whyItMatters  String? @db.Text
+  howToFix      String? @db.Text
+  documentationUrl String?
+
+  /// Tunable thresholds consumed by the rule, e.g.
+  /// { "minLength": 30, "maxLength": 60 }
+  thresholds Json?
+  /// Prompt template id used by the AI fix layer for this check.
+  aiPromptKey String?
+
+  isActive     Boolean  @default(true)
+  isPremium    Boolean  @default(false) // gated behind paid tiers
+  checkVersion Int      @default(1)
+  tags         String[] @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  issues AuditIssue[]
+
+  @@index([scoreCategory, isActive])
+  @@index([engine])
+  @@map("issue_types")
+}
+
+/// One row per failing check per audit (grouped, not per-URL — affected URLs
+/// live in AuditIssuePage).
+model AuditIssue {
+  id           String @id @default(cuid())
+  auditId      String
+  issueTypeId  String
+  issueTypeKey String // denormalised for fast filtering without a join
+
+  category      IssueCategory
+  scoreCategory ScoreCategory
+  severity      IssueSeverity
+  status        IssueStatus   @default(OPEN)
+
+  title       String
+  description String  @db.Text
+  impact      String? @db.Text
+  howToFix    String? @db.Text
+
+  // ---- Prevalence -------------------------------------------------------
+  applicableUrlCount Int      @default(1)
+  affectedUrlCount   Int      @default(1)
+  sampleUrls         String[] @default([]) // first ~10, for list previews
+  evidence           Json? // engine-specific proof payload
+
+  // ---- Scoring contribution --------------------------------------------
+  weight            Float @default(1)
+  failureIntensity  Float @default(1) // 0–1, severity-scaled prevalence
+  pointsRecoverable Float @default(0) // overall Ufuq points regained if fixed
+  priorityRank      Int? // position in the "Fix This First" plan
+
+  // ---- AI recommendation ------------------------------------------------
+  aiFixStatus           AiFixStatus @default(NOT_REQUESTED)
+  recommendationPayload Json? // copy-pasteable fixes keyed by URL
+  aiModel               String?
+  aiTokensUsed          Int?
+  aiGeneratedAt         DateTime?
+
+  firstDetectedAt DateTime  @default(now())
+  resolvedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  audit     Audit            @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  issueType IssueType        @relation(fields: [issueTypeId], references: [id])
+  pages     AuditIssuePage[]
+
+  @@unique([auditId, issueTypeKey])
+  @@index([auditId, severity, priorityRank])
+  @@index([auditId, scoreCategory])
+  @@index([issueTypeId])
+  @@map("audit_issues")
+}
+
+/// Join table: which pages a given issue affects, with per-page evidence.
+model AuditIssuePage {
+  id       String @id @default(cuid())
+  issueId  String
+  pageId   String
+  evidence Json? // { found: "...", expected: "..." }
+
+  issue AuditIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  page  AuditPage  @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([issueId, pageId])
+  @@index([pageId])
+  @@map("audit_issue_pages")
+}
+
+// ============================================================================
+//  AEO — ANSWER ENGINE OPTIMIZATION
+// ============================================================================
+
+model AeoAnalysis {
+  id      String @id @default(cuid())
+  auditId String @unique
+
+  score Float // 0–100, feeds the AEO bucket (15%)
+
+  // ---- Direct answer readiness -----------------------------------------
+  directAnswerCoverage Float @default(0) // % of pages opening with a concise answer
+  avgAnswerLengthWords Float?
+  structuredAnswerPages Int  @default(0)
+
+  // ---- Question structure ----------------------------------------------
+  questionHeadingRatio Float @default(0) // question-form H2/H3 ÷ total H2/H3
+  totalQuestionHeadings Int  @default(0)
+
+  // ---- Definitions & FAQ ------------------------------------------------
+  definitionBlockCount Int   @default(0)
+  faqSectionPages      Int   @default(0)
+  faqSchemaPages       Int   @default(0)
+  faqCoverageRatio     Float @default(0)
+
+  // ---- Extractability ---------------------------------------------------
+  listAndTableDensity  Float @default(0)
+  citationReadiness    Float @default(0) // sourced claims, outbound authority links
+  semanticClarityScore Float @default(0)
+
+  /// Questions the site answers well vs. gaps worth targeting.
+  topQuestionsCovered Json?
+  contentGaps         Json?
+  details             Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  audit Audit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  @@map("aeo_analyses")
+}
+
+// ============================================================================
+//  GEO — GENERATIVE ENGINE OPTIMIZATION / AI VISIBILITY
+// ============================================================================
+
+model GeoAnalysis {
+  id      String @id @default(cuid())
+  auditId String @unique
+
+  score Float // 0–100, feeds the GEO bucket (15%)
+
+  // ---- AI crawler accessibility (from robots.txt) -----------------------
+  gptBotAllowed         Boolean?
+  oaiSearchBotAllowed   Boolean?
+  chatGptUserAllowed    Boolean?
+  claudeBotAllowed      Boolean?
+  anthropicAiAllowed    Boolean?
+  claudeWebAllowed      Boolean?
+  perplexityBotAllowed  Boolean?
+  googleExtendedAllowed Boolean?
+  ccBotAllowed          Boolean?
+  bingbotAllowed        Boolean?
+  applebotExtendedAllowed Boolean?
+  metaExternalAgentAllowed Boolean?
+  /// Full per-user-agent verdict map, including bots added after this schema.
+  aiCrawlerAccess       Json?
+  aiCrawlerAccessScore  Float @default(0)
+
+  // ---- llms.txt ---------------------------------------------------------
+  llmsTxtPresent Boolean @default(false)
+  llmsTxtUrl     String?
+  llmsFullTxtPresent Boolean @default(false)
+
+  // ---- Entity clarity ---------------------------------------------------
+  entityClarityScore   Float   @default(0)
+  brandEntityDefined   Boolean @default(false)
+  organizationSchema   Boolean @default(false)
+  websiteSchema        Boolean @default(false)
+  sameAsLinksCount     Int     @default(0)
+  knowledgePanelSignals Json?
+
+  // ---- E-E-A-T ----------------------------------------------------------
+  eeatScore              Float @default(0)
+  experienceSignals      Float @default(0)
+  expertiseSignals       Float @default(0)
+  authoritativenessSignals Float @default(0)
+  trustSignals           Float @default(0)
+  authorBioCoverage      Float @default(0)
+  authorSchemaPages      Int   @default(0)
+
+  // ---- Citation worthiness ---------------------------------------------
+  citationWorthyPassages Int   @default(0)
+  statisticsDensity      Float @default(0)
+  outboundAuthorityLinks Int   @default(0)
+  freshnessScore         Float @default(0)
+  lastUpdatedCoverage    Float @default(0)
+
+  details Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  audit Audit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  @@map("geo_analyses")
+}
+
+// ============================================================================
+//  PERFORMANCE
+// ============================================================================
+
+model PerformanceMetrics {
+  id      String  @id @default(cuid())
+  auditId String
+  pageId  String?
+
+  url      String         @db.Text
+  urlHash  String         @db.Char(64)
+  strategy DeviceStrategy @default(MOBILE)
+  source   MetricSource   @default(LAB_PSI)
+
+  /// Lighthouse category score, 0–100.
+  performanceScore   Float?
+  accessibilityScore Float?
+  bestPracticesScore Float?
+  seoScore           Float?
+
+  // ---- Lab metrics ------------------------------------------------------
+  lcpMs Float?
+  fcpMs Float?
+  clsScore Float?
+  tbtMs Float?
+  siMs  Float?
+  ttiMs Float?
+  ttfbMs Float?
+
+  // ---- Field metrics (CrUX) --------------------------------------------
+  fieldLcpMs  Float?
+  fieldInpMs  Float?
+  fieldCls    Float?
+  fieldFcpMs  Float?
+  fieldTtfbMs Float?
+  fieldOverallCategory String? // FAST | AVERAGE | SLOW
+  cruxDistributions    Json?
+
+  opportunities Json? // Lighthouse opportunities, sorted by savings
+  diagnostics   Json?
+  resourceSummary Json? // bytes by resource type
+
+  lighthouseVersion String?
+  fetchedAt         DateTime @default(now())
+
+  audit Audit      @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  page  AuditPage? @relation(fields: [pageId], references: [id], onDelete: SetNull)
+
+  @@unique([auditId, urlHash, strategy, source])
+  @@index([auditId])
+  @@index([pageId])
+  @@map("performance_metrics")
+}
+
+// ============================================================================
+//  GOOGLE SEARCH CONSOLE
+// ============================================================================
+
+model GscIntegration {
+  id             String  @id @default(cuid())
+  organizationId String
+  projectId      String? @unique
+
+  siteUrl      String // sc-domain:example.com or https://example.com/
+  permissionLevel String?
+
+  /// OAuth tokens, encrypted at rest (AES-256-GCM via KMS-held key).
+  /// Never selected into API responses.
+  accessTokenEnc  String? @db.Text
+  refreshTokenEnc String? @db.Text
+  tokenExpiresAt  DateTime?
+  scopes          String[] @default([])
+
+  status          IntegrationStatus @default(CONNECTED)
+  lastSyncedAt    DateTime?
+  lastSyncError   String?
+  connectedByUserId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  connectedBy  User?          @relation("GscConnectedBy", fields: [connectedByUserId], references: [id], onDelete: SetNull)
+  analytics    GscAnalytics[]
+
+  @@index([organizationId])
+  @@map("gsc_integrations")
+}
+
+/// Daily Search Analytics rows. Dimension columns are nullable so the same
+/// table stores site-level, page-level, and query-level aggregates.
+model GscAnalytics {
+  id               String @id @default(cuid())
+  gscIntegrationId String
+  projectId        String
+
+  date    DateTime @db.Date
+  page    String?  @db.Text
+  pageHash String? @db.Char(64)
+  query   String?
+  country String?
+  device  String?
+
+  clicks      Int   @default(0)
+  impressions Int   @default(0)
+  ctr         Float @default(0)
+  position    Float @default(0)
+
+  createdAt DateTime @default(now())
+
+  integration GscIntegration @relation(fields: [gscIntegrationId], references: [id], onDelete: Cascade)
+  project     Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([gscIntegrationId, date, pageHash, query, country, device])
+  @@index([projectId, date])
+  @@index([gscIntegrationId, date])
+  @@map("gsc_analytics")
+}
+
+/// URL Inspection API results — reconciles what we crawled with what Google
+/// actually indexed.
+model GscUrlInspection {
+  id      String  @id @default(cuid())
+  auditId String?
+  pageId  String?
+
+  url     String @db.Text
+  urlHash String @db.Char(64)
+
+  verdict          String? // PASS | PARTIAL | FAIL | NEUTRAL
+  coverageState    String?
+  indexingState    String?
+  robotsTxtState   String?
+  pageFetchState   String?
+  googleCanonical  String? @db.Text
+  userCanonical    String? @db.Text
+  lastCrawlTime    DateTime?
+  crawledAs        String?
+  richResults      Json?
+  mobileUsability  Json?
+  referringUrls    String[] @default([])
+
+  fetchedAt DateTime @default(now())
+
+  audit Audit?     @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  page  AuditPage? @relation(fields: [pageId], references: [id], onDelete: SetNull)
+
+  @@index([auditId])
+  @@index([pageId])
+  @@map("gsc_url_inspections")
+}
+
+// ============================================================================
+//  REPORTING & AUTOMATION
+// ============================================================================
+
+model WhiteLabelReport {
+  id             String @id @default(cuid())
+  organizationId String
+  auditId        String
+
+  name   String
+  format ReportFormat @default(PDF)
+  status ReportStatus @default(QUEUED)
+
+  // Branding snapshot (frozen at generation time)
+  logoUrl          String?
+  primaryColor     String? @default("#0F172A")
+  accentColor      String? @default("#2563EB")
+  companyName      String?
+  contactEmail     String?
+  footerText       String?
+  hideUfuqBranding Boolean @default(false)
+
+  /// Which sections to include and in what order.
+  sections Json?
+
+  fileKey       String? // S3 object key
+  fileSizeBytes Int?
+  pageCount     Int?
+  shareToken    String?   @unique
+  expiresAt     DateTime?
+  downloadCount Int       @default(0)
+
+  errorMessage      String?
+  generatedByUserId String?
+  generatedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  audit        Audit        @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  generatedBy  User?        @relation("ReportGeneratedBy", fields: [generatedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([auditId])
+  @@map("white_label_reports")
+}
+
+model ScheduledAudit {
+  id        String @id @default(cuid())
+  projectId String
+  name      String
+
+  frequency      ScheduleFrequency @default(WEEKLY)
+  cronExpression String? // overrides frequency when set
+  timezone       String            @default("UTC")
+  hourOfDay      Int               @default(3)
+  dayOfWeek      Int? // 0–6, WEEKLY/BIWEEKLY
+  dayOfMonth     Int? // 1–28, MONTHLY/QUARTERLY
+
+  isActive Boolean @default(true)
+  config   Json? // crawl + engine overrides for scheduled runs
+
+  notifyEmails      String[] @default([])
+  notifyOnScoreDrop Int? // alert if score drops by N points
+  webhookUrl        String?
+
+  lastRunAt           DateTime?
+  lastAuditId         String?
+  nextRunAt           DateTime?
+  consecutiveFailures Int       @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  lastAudit Audit?  @relation("ScheduledLastAudit", fields: [lastAuditId], references: [id], onDelete: SetNull)
+
+  @@index([isActive, nextRunAt])
+  @@index([projectId])
+  @@map("scheduled_audits")
+}
+
+/// Free public widget: URL in, instant score out, detailed report gated
+/// behind signup.
+model LeadCapture {
+  id     String  @id @default(cuid())
+  email  String?
+  url    String  @db.Text
+  domain String
+
+  quickScore Int?
+  auditId    String?
+
+  source    String? // widget | landing | embed
+  referrer  String?
+  ipHash    String? @db.Char(64) // hashed, never raw IP
+  userAgent String?
+  country   String?
+  utm       Json?
+
+  convertedUserId String?
+  convertedAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  audit         Audit? @relation(fields: [auditId], references: [id], onDelete: SetNull)
+  convertedUser User?  @relation("LeadConvertedUser", fields: [convertedUserId], references: [id], onDelete: SetNull)
+
+  @@index([domain])
+  @@index([email])
+  @@index([createdAt(sort: Desc)])
+  @@map("lead_captures")
+}

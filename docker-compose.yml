@@ -1,0 +1,76 @@
+# Local development dependencies for UfuqAudit.
+#   docker compose up -d
+#   docker compose down          (keeps data)
+#   docker compose down -v       (wipes data)
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ufuq-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ufuq
+      POSTGRES_PASSWORD: ufuq
+      POSTGRES_DB: ufuq
+      # Faster and deterministic for local work; never use on a real server.
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # -d/-U matter: without them pg_isready reports ready before the
+      # application database actually exists, and migrations race the boot.
+      test: ["CMD-SHELL", "pg_isready -U ufuq -d ufuq"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: ufuq-redis
+    restart: unless-stopped
+    # BullMQ requires no eviction: dropping keys under memory pressure loses
+    # jobs silently, which looks like a crawler bug months later.
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 512mb
+      --maxmemory-policy noeviction
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Optional: S3-compatible storage for HTML snapshots and PDF reports.
+  # Start with:  docker compose --profile storage up -d
+  minio:
+    image: minio/minio:latest
+    container_name: ufuq-minio
+    profiles: ["storage"]
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ufuq
+      MINIO_ROOT_PASSWORD: ufuqufuq
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:

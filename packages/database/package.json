@@ -1,0 +1,31 @@
+{
+  "name": "@ufuq/database",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:push": "prisma db push",
+    "db:studio": "prisma studio",
+    "db:seed": "tsx prisma/seed/index.ts",
+    "db:format": "prisma format",
+    "db:validate": "prisma validate",
+    "seed:verify": "node --experimental-strip-types prisma/seed/verify.ts",
+    "docs:checks": "node --experimental-strip-types prisma/seed/docs.ts",
+    "verify": "node --experimental-strip-types prisma/seed/verify.ts && node --experimental-strip-types test/m5.verify.ts"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed/index.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.1.0"
+  },
+  "devDependencies": {
+    "prisma": "^6.1.0",
+    "tsx": "^4.19.2"
+  },
+  "type": "module"
+}
