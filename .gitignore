@@ -9,3 +9,9 @@ dist/
 coverage/
 playwright-report/
 .DS_Store
+
+# pnpm is the workspace's package manager (see packageManager in package.json);
+# per-package npm lockfiles were a local-only workaround for an environment
+# where a full workspace `npm install` OOM'd, and are superseded by the root
+# pnpm-lock.yaml. Keeping both around is what actually confuses tooling.
+package-lock.json

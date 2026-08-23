@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -8,6 +10,11 @@ const nextConfig = {
   experimental: {
     externalDir: true, // allow imports from outside apps/web
   },
+  // Without this, Next's file-tracing for the deployed serverless function
+  // roots itself at apps/web and misses packages/* entirely — the build
+  // succeeds locally but the deployed function throws "Cannot find module"
+  // for @prisma/client's generated engine, cheerio, etc. at request time.
+  outputFileTracingRoot: path.join(process.cwd(), '../../'),
 };
 
 export default nextConfig;
