@@ -8,17 +8,20 @@ importers:
 
   .:
     devDependencies:
+      next:
+        specifier: 15.1.6
+        version: 15.1.6(react-dom@19.0.0(react@19.0.0))(react@19.0.0)
       prettier:
-        specifier: ^3.4.2
+        specifier: ^3.2.5
         version: 3.9.6
       prettier-plugin-prisma:
         specifier: ^5.0.0
         version: 5.0.0(prettier@3.9.6)
       turbo:
-        specifier: ^2.3.3
+        specifier: ^2.1.0
         version: 2.10.11
       typescript:
-        specifier: ^5.7.2
+        specifier: ^5.4.0
         version: 5.9.3
 
   apps/web:
