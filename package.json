@@ -2,10 +2,11 @@
   "name": "ufuq-audit",
   "version": "0.1.0",
   "private": true,
-  "packageManager": "pnpm@9.15.0",
+  "packageManager": "pnpm@9.15.4",
   "engines": {
-    "node": ">=20.11"
-  },
+    "node": "20.x"
+  }
+},
   "scripts": {
     "dev": "npm --prefix apps/web run dev",
     "build": "npm --prefix apps/web run build",
