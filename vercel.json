@@ -3,12 +3,5 @@
   "framework": "nextjs",
   "buildCommand": "pnpm --filter @ufuq/database db:generate && pnpm --filter @ufuq/web build",
   "installCommand": "pnpm install --frozen-lockfile",
-  "outputDirectory": ".next"
-}
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "nextjs",
-  "buildCommand": "pnpm --filter @ufuq/database db:generate && pnpm --filter @ufuq/web build",
-  "installCommand": "pnpm install --frozen-lockfile",
   "outputDirectory": "apps/web/.next"
 }
