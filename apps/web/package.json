@@ -8,14 +8,14 @@
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "next": "15.1.8",
-    "react": "19.0.0",
-    "react-dom": "19.0.0",
-    "@ufuq/scoring": "workspace:*",
-    "@ufuq/database": "workspace:*",
-    "@ufuq/engine": "workspace:*"
-  },
+ "dependencies": {
+  "next": "^15.3.3",
+  "react": "19.0.0",
+  "react-dom": "19.0.0",
+  "@ufuq/scoring": "workspace:*",
+  "@ufuq/database": "workspace:*",
+  "@ufuq/engine": "workspace:*"
+},
   "devDependencies": {
     "@types/node": "^22.10.5",
     "@types/react": "^19.0.7",

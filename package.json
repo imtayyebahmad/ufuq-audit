@@ -11,11 +11,11 @@
     "dev": "turbo run dev",
     "lint": "turbo run lint"
   },
-  "devDependencies": {
-    "next": "15.1.8",
-    "prettier": "^3.2.5",
-    "prettier-plugin-prisma": "^5.0.0",
-    "turbo": "^2.1.0",
-    "typescript": "^5.4.0"
+ "devDependencies": {
+  "next": "^15.3.3",
+  "prettier": "^3.2.5",
+  "prettier-plugin-prisma": "^5.0.0",
+  "turbo": "^2.1.0",
+  "typescript": "^5.4.0"
   }
 }
